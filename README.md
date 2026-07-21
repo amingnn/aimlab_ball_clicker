@@ -16,7 +16,7 @@ uv sync
 uv run main.py
 ```
 
-默认使用第 1 个物理显示器。双显示器时，如果 Aim Lab 在第二块屏幕，先编辑 `main.py`：
+使用 `config.py` 中的 `MONITOR_INDEX` 选择物理显示器。Aim Lab 在第二块屏幕时设置为：
 
 ```python
 MONITOR_INDEX = 2
@@ -24,7 +24,7 @@ MONITOR_INDEX = 2
 
 `mss` 的显示器编号从 1 开始，`0` 代表所有显示器，不建议用于本项目。
 
-也可以手动指定 ROI。为了降低延迟并减少误检，编辑：
+也可以手动指定 ROI。为了降低延迟并减少误检，编辑 `config.py`：
 
 ```python
 ROI = (left, top, width, height)
@@ -62,13 +62,15 @@ MOUSE_GAIN = 0.50
 DEADZONE = 8
 ```
 
-调试窗口默认关闭，避免抢走 Aim Lab 的输入焦点。需要查看检测框时设置：
+调试窗口由 `config.py` 控制；开启后会显示检测框、ROI 边框和每个函数最近一次耗时（单位 ms）：
 
 ```python
 SHOW_DEBUG = True
+DEBUG_TIMING = True
+DEBUG_MONITOR_INDEX = None
 ```
 
-调试窗口会定位到当前截图显示器的左上角；窗口状态栏使用英文以避免 OpenCV 默认字体不支持中文造成乱码。点击窗口右上角关闭按钮也会结束主循环。
+双显示器时，`DEBUG_MONITOR_INDEX = None` 会把调试窗口放到非游戏显示器，减少抢焦点问题；窗口状态栏使用英文以避免 OpenCV 默认字体不支持中文造成乱码。点击窗口右上角关闭按钮也会结束主循环。
 
 默认检测频率为 30 FPS，目标是减少屏幕采集对游戏帧率的影响；检测使用 75% 缩放图像，最终坐标会还原到原画面。
 

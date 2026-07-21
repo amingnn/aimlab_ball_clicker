@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import config
 
 from main import (
     find_color_target,
@@ -55,7 +56,7 @@ def test_scaled_mouse_delta_points_toward_target() -> None:
     assert dy < 0
 
 
-def test_auto_cropped_region_keeps_real_screen_center() -> None:
+def test_auto_cropped_region_keeps_real_screen_center(monkeypatch) -> None:
     class FakeCapture:
         monitors = [
             {},
@@ -63,6 +64,7 @@ def test_auto_cropped_region_keeps_real_screen_center() -> None:
         ]
 
     region = {"left": 0, "top": 80, "width": 1920, "height": 880}
+    monkeypatch.setattr(config, "MONITOR_INDEX", 1)
 
     assert resolve_aim_center(FakeCapture(), region) == (960, 460)
 
@@ -75,7 +77,7 @@ def test_second_monitor_uses_its_absolute_screen_coordinates(monkeypatch) -> Non
             {"left": 1920, "top": -100, "width": 2560, "height": 1440},
         ]
 
-    monkeypatch.setattr("main.MONITOR_INDEX", 2)
+    monkeypatch.setattr(config, "MONITOR_INDEX", 2)
 
     assert resolve_region(FakeCapture()) == {
         "left": 1920,
@@ -89,7 +91,7 @@ def test_invalid_monitor_index_has_actionable_error(monkeypatch) -> None:
     class FakeCapture:
         monitors = [{}, {"left": 0, "top": 0, "width": 1920, "height": 1080}]
 
-    monkeypatch.setattr("main.MONITOR_INDEX", 2)
+    monkeypatch.setattr(config, "MONITOR_INDEX", 2)
 
     try:
         resolve_region(FakeCapture())
