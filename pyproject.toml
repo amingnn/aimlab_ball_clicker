@@ -1,0 +1,24 @@
+[project]
+name = "aimlab-ball-clicker"
+version = "0.1.0"
+description = "HSV-based Aim Lab target detector with optional local YOLO support"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mss>=10.0.0",
+    "opencv-python>=4.10.0",
+]
+
+[project.optional-dependencies]
+yolo = [
+    "ultralytics>=8.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

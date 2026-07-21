@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from main import find_color_target, resolve_aim_center, scaled_mouse_delta
+
+
+def cyan_circle_frame(
+    *, width: int = 320, height: int = 240, center: tuple[int, int] = (160, 120)
+) -> np.ndarray:
+    """创建一张使用 RGB(25, 214, 194) 的 BGR 测试图片。"""
+
+    frame = np.zeros((height, width, 3), dtype=np.uint8)
+    cv2.circle(frame, center, 24, (194, 214, 25), -1)
+    return frame
+
+
+def test_find_color_target_returns_circle_center() -> None:
+    target = find_color_target(cyan_circle_frame(center=(90, 70)))
+
+    assert target is not None
+    assert target.source == "HSV"
+    assert abs(target.center[0] - 90) <= 1
+    assert abs(target.center[1] - 70) <= 1
+
+
+def test_find_color_target_ignores_non_matching_colors() -> None:
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+    cv2.circle(frame, (160, 120), 24, (0, 0, 255), -1)
+
+    assert find_color_target(frame) is None
+
+
+def test_find_color_target_prefers_larger_valid_candidate() -> None:
+    frame = cyan_circle_frame(center=(80, 120))
+    cv2.circle(frame, (240, 120), 12, (194, 214, 25), -1)
+
+    target = find_color_target(frame)
+
+    assert target is not None
+    assert abs(target.center[0] - 80) <= 1
+    assert abs(target.center[1] - 120) <= 1
+
+
+def test_scaled_mouse_delta_points_toward_target() -> None:
+    dx, dy = scaled_mouse_delta((200, 80), (100, 120))
+
+    assert dx > 0
+    assert dy < 0
+
+
+def test_auto_cropped_region_keeps_real_screen_center() -> None:
+    class FakeCapture:
+        monitors = [
+            {},
+            {"left": 0, "top": 0, "width": 1920, "height": 1080},
+        ]
+
+    region = {"left": 0, "top": 80, "width": 1920, "height": 880}
+
+    assert resolve_aim_center(FakeCapture(), region) == (960, 460)
