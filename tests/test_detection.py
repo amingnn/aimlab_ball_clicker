@@ -88,6 +88,20 @@ def test_none_roi_captures_the_full_selected_monitor(monkeypatch) -> None:
     }
 
 
+def test_asymmetric_roi_keeps_real_screen_center(monkeypatch) -> None:
+    class FakeCapture:
+        monitors = [
+            {},
+            {"left": 0, "top": 0, "width": 1920, "height": 1080},
+        ]
+
+    region = {"left": 300, "top": 100, "width": 1320, "height": 980}
+    monkeypatch.setattr(config, "MONITOR_INDEX", 1)
+    monkeypatch.setattr(config, "ROI", (300, 100, 1320, 980))
+
+    assert resolve_aim_center(FakeCapture(), region) == (660, 440)
+
+
 def test_second_monitor_uses_its_absolute_screen_coordinates(monkeypatch) -> None:
     class FakeCapture:
         monitors = [

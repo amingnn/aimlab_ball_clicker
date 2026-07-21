@@ -11,7 +11,7 @@ MONITOR_INDEX = 2  # mss 物理显示器编号，从 1 开始；0 表示全部�
 
 # 缩小图像检测，再把坐标还原到原图；数值越小越快，但小目标更容易漏检。
 DETECT_SCALE = 0.25  # 检测图像缩放比例，越小越快，但小目标越容易漏检。
-MAX_DETECTION_FPS = 1  # 检测循环频率上限，1 表示每秒最多处理一帧。
+MAX_DETECTION_FPS = 40  # 检测循环频率上限，1 表示每秒最多处理一帧。
 
 # 覆盖 #19D6C2 和 #22F9E1 两种青绿色目标的 HSV 范围。
 HSV_LOW = (75, 80, 100)  # HSV 颜色下限。
@@ -28,16 +28,16 @@ MORPH_KERNEL_SIZE = 3  # 形态学开闭运算的核尺寸。
 AIM_CENTER: tuple[int, int] | None = None  # None 自动使用当前 ROI 中心，否则使用 ROI 内坐标。
 
 # 相对鼠标移动与 Aim Lab 灵敏度有关。
-MOUSE_GAIN = 0.50  # 相对鼠标移动比例，越小越平滑但需要更多轮修正。
-DEADZONE = 8  # 目标中心进入该像素范围后点击。
-CLICK_DELAY = 0  # 点击后的最小延迟，单位为秒。
+MOUSE_GAIN = 1.2  # 相对鼠标移动比例，越小越平滑但需要更多轮修正。
+DEADZONE = 20  # 目标中心进入该像素范围后点击。
+CLICK_DELAY = 0.05  # 点击后的最小延迟，单位为秒。
 REARM_DISTANCE = 35  # 与上一个目标的最小距离，超过后允许点击新目标。
 
 # 是否启动后直接执行自动移动和点击。
-START_ARMED = True  # 是否启动后立即允许自动移动和点击。
+START_ARMED = False  # 是否启动后立即允许自动移动和点击。
 
 # 调试窗口会影响游戏焦点；需要查看 ROI 和函数耗时面板时开启。
-SHOW_DEBUG = True  # 是否显示 OpenCV 调试窗口。
+SHOW_DEBUG = False  # 是否显示 OpenCV 调试窗口。
 # None 表示按截图原尺寸显示，避免缩放导致预览模糊。
 DEBUG_SIZE: tuple[int, int] | None = None  # None 按原始 ROI 尺寸显示，否则缩放到指定尺寸。
 DEBUG_TIMING = True  # 是否记录并显示函数耗时，单位为毫秒。

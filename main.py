@@ -271,17 +271,15 @@ def resolve_aim_center(capture: Any, region: dict[str, int]) -> tuple[int, int]:
 
     if config.AIM_CENTER is not None:
         return config.AIM_CENTER
-    if config.ROI is None:
-        monitor = selected_monitor(capture)
-        screen_center = (
-            int(monitor["left"]) + int(monitor["width"]) // 2,
-            int(monitor["top"]) + int(monitor["height"]) // 2,
-        )
-        return (
-            screen_center[0] - region["left"],
-            screen_center[1] - region["top"],
-        )
-    return region["width"] // 2, region["height"] // 2
+    monitor = selected_monitor(capture)
+    screen_center = (
+        int(monitor["left"]) + int(monitor["width"]) // 2,
+        int(monitor["top"]) + int(monitor["height"]) // 2,
+    )
+    return (
+        screen_center[0] - region["left"],
+        screen_center[1] - region["top"],
+    )
 
 
 @debug_timed
