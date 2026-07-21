@@ -10,10 +10,6 @@ ROI: tuple[int, int, int, int] | None = None
 # 不建议使用 0，否则另一块屏幕也会进入检测区域。
 MONITOR_INDEX = 2
 
-# 自动裁剪顶部 HUD 和底部武器区域。
-AUTO_CROP_TOP = 80
-AUTO_CROP_BOTTOM = 120
-
 # 缩小图像检测，再把坐标还原到原图；数值越小越快，但小目标更容易漏检。
 DETECT_SCALE = 0.75
 MAX_DETECTION_FPS = 30
@@ -43,10 +39,19 @@ START_ARMED = True
 
 # 调试窗口会影响游戏焦点；需要查看 ROI 和函数耗时面板时开启。
 SHOW_DEBUG = True
-DEBUG_SIZE = (960, 540)
+# None 表示按截图原尺寸显示，避免缩放导致预览模糊。
+DEBUG_SIZE: tuple[int, int] | None = None
 DEBUG_TIMING = True
 # None 表示双屏时自动放到非游戏显示器；单屏时放到当前显示器。
 DEBUG_MONITOR_INDEX: int | None = None
+
+# 日志同时输出到终端和项目目录下的 log 文件夹。
+LOG_DIRECTORY = "log"
+LOG_FILENAME = "aimlab.log"
+LOG_LEVEL = "DEBUG"
+LOG_ROTATION = "10 MB"
+LOG_RETENTION = "7 days"
+LOG_DEBUG_INTERVAL = 1.0
 
 # Windows 虚拟键码和鼠标事件常量。
 F8_VK = 0x77

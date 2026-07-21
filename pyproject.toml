@@ -5,6 +5,7 @@ description = "基于 HSV 找色的 Aim Lab 小球检测器"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "loguru>=0.7.2",
     "mss>=10.0.0",
     "opencv-python>=4.10.0",
 ]

@@ -56,17 +56,35 @@ def test_scaled_mouse_delta_points_toward_target() -> None:
     assert dy < 0
 
 
-def test_auto_cropped_region_keeps_real_screen_center(monkeypatch) -> None:
+def test_full_monitor_region_keeps_real_screen_center(monkeypatch) -> None:
     class FakeCapture:
         monitors = [
             {},
             {"left": 0, "top": 0, "width": 1920, "height": 1080},
         ]
 
-    region = {"left": 0, "top": 80, "width": 1920, "height": 880}
+    region = {"left": 0, "top": 0, "width": 1920, "height": 1080}
     monkeypatch.setattr(config, "MONITOR_INDEX", 1)
 
-    assert resolve_aim_center(FakeCapture(), region) == (960, 460)
+    assert resolve_aim_center(FakeCapture(), region) == (960, 540)
+
+
+def test_none_roi_captures_the_full_selected_monitor(monkeypatch) -> None:
+    class FakeCapture:
+        monitors = [
+            {},
+            {"left": -1920, "top": 20, "width": 1920, "height": 1080},
+        ]
+
+    monkeypatch.setattr(config, "MONITOR_INDEX", 1)
+    monkeypatch.setattr(config, "ROI", None)
+
+    assert resolve_region(FakeCapture()) == {
+        "left": -1920,
+        "top": 20,
+        "width": 1920,
+        "height": 1080,
+    }
 
 
 def test_second_monitor_uses_its_absolute_screen_coordinates(monkeypatch) -> None:
@@ -81,9 +99,9 @@ def test_second_monitor_uses_its_absolute_screen_coordinates(monkeypatch) -> Non
 
     assert resolve_region(FakeCapture()) == {
         "left": 1920,
-        "top": -20,
+        "top": -100,
         "width": 2560,
-        "height": 1240,
+        "height": 1440,
     }
 
 

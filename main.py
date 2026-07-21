@@ -8,14 +8,17 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 import time
 from dataclasses import dataclass
 from functools import wraps
+from pathlib import Path
 from typing import Any
 
 import cv2
 import mss
 import numpy as np
+from loguru import logger
 
 import config
 
@@ -32,6 +35,42 @@ class Target:
 
 
 _DEBUG_TIMINGS: dict[str, float] = {}
+
+
+def setup_logging() -> None:
+    """配置终端和项目日志文件两个 Loguru 输出目标。"""
+
+    log_directory = Path(__file__).resolve().parent / config.LOG_DIRECTORY
+    log_directory.mkdir(parents=True, exist_ok=True)
+    log_file = log_directory / config.LOG_FILENAME
+    log_format = (
+        "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+        "<level>{level: <8}</level> | {message}"
+    )
+
+    logger.remove()
+    logger.add(sys.stderr, level=config.LOG_LEVEL, format=log_format, colorize=True)
+    logger.add(
+        log_file,
+        level=config.LOG_LEVEL,
+        format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {message}",
+        rotation=config.LOG_ROTATION,
+        retention=config.LOG_RETENTION,
+        encoding="utf-8",
+    )
+    logger.info("日志文件：{}", log_file)
+
+
+def log_debug_timings(loop_ms: float) -> None:
+    """按 DEBUG 级别汇总输出函数和主循环最近耗时，单位为毫秒。"""
+
+    if not config.DEBUG_TIMING:
+        return
+    details = " | ".join(
+        f"{name}={duration:.2f} ms"
+        for name, duration in sorted(_DEBUG_TIMINGS.items())
+    )
+    logger.debug("函数耗时：{} | loop={:.2f} ms", details, loop_ms)
 
 
 def debug_timed(function):
@@ -187,13 +226,11 @@ def resolve_region(capture: Any) -> dict[str, int]:
 
     if config.ROI is None:
         monitor = selected_monitor(capture)
-        top = min(config.AUTO_CROP_TOP, int(monitor["height"]) // 4)
-        bottom = min(config.AUTO_CROP_BOTTOM, int(monitor["height"]) // 4)
         return {
             "left": int(monitor["left"]),
-            "top": int(monitor["top"]) + top,
+            "top": int(monitor["top"]),
             "width": int(monitor["width"]),
-            "height": int(monitor["height"]) - top - bottom,
+            "height": int(monitor["height"]),
         }
 
     left, top, width, height = config.ROI
@@ -349,9 +386,14 @@ def draw_debug(
                 1,
             )
 
-    scale = min(config.DEBUG_SIZE[0] / width, config.DEBUG_SIZE[1] / height, 1.0)
-    if scale < 1.0:
-        view = cv2.resize(view, (int(width * scale), int(height * scale)))
+    if config.DEBUG_SIZE is not None:
+        scale = min(config.DEBUG_SIZE[0] / width, config.DEBUG_SIZE[1] / height, 1.0)
+        if scale < 1.0:
+            view = cv2.resize(
+                view,
+                (int(width * scale), int(height * scale)),
+                interpolation=cv2.INTER_AREA,
+            )
     return view
 
 
@@ -386,7 +428,8 @@ def open_debug_window(capture: Any, region: dict[str, int]) -> None:
         config.WINDOW_NAME,
         cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO,
     )
-    cv2.resizeWindow(config.WINDOW_NAME, *config.DEBUG_SIZE)
+    if config.DEBUG_SIZE is not None:
+        cv2.resizeWindow(config.WINDOW_NAME, *config.DEBUG_SIZE)
     cv2.moveWindow(config.WINDOW_NAME, *position)
 
 
@@ -404,28 +447,36 @@ def debug_window_closed() -> bool:
 def run() -> int:
     """持续检测，直到按下 Q、Esc 或 F9。"""
 
+    setup_logging()
     armed = config.START_ARMED
     can_click = True
     last_clicked_center: tuple[int, int] | None = None
     last_click_time = 0.0
     previous_f8 = False
     previous_time = time.perf_counter()
+    previous_timing_log = 0.0
     fps = 0.0
 
     try:
         with mss.MSS() as capture:
             region = resolve_region(capture)
             aim_center = resolve_aim_center(capture, region)
-            print(f"截图区域：{region}")
-            print(
-                f"显示器索引：{config.MONITOR_INDEX if config.ROI is None else 'ROI'}"
+            logger.info("截图区域：{}", region)
+            logger.info(
+                "显示器索引：{}",
+                config.MONITOR_INDEX if config.ROI is None else "ROI",
             )
-            print(f"准星中心：{aim_center}")
-            print(
-                f"检测缩放/FPS：{config.DETECT_SCALE:.2f}/{config.MAX_DETECTION_FPS}"
+            logger.info("准星中心：{}", aim_center)
+            logger.info(
+                "检测缩放/FPS：{:.2f}/{}",
+                config.DETECT_SCALE,
+                config.MAX_DETECTION_FPS,
             )
-            print("检测方式：HSV 找色")
-            print(f"自动点击：{'开启' if armed else '关闭'} | F8 切换 | F9 停止")
+            logger.info("检测方式：HSV 找色")
+            logger.info(
+                "自动点击：{} | F8 切换 | F9 停止",
+                "开启" if armed else "关闭",
+            )
 
             if config.SHOW_DEBUG:
                 open_debug_window(capture, region)
@@ -442,7 +493,7 @@ def run() -> int:
                 f8_now = key_down(config.F8_VK)
                 if f8_now and not previous_f8:
                     armed = not armed
-                    print(f"自动点击：{'开启' if armed else '关闭'}")
+                    logger.info("自动点击：{}", "开启" if armed else "关闭")
                 previous_f8 = f8_now
 
                 frame = capture_frame(capture, region)
@@ -478,7 +529,11 @@ def run() -> int:
                         can_click = False
                         last_clicked_center = selected.center
                         last_click_time = time.perf_counter()
-                        print(f"点击目标：{selected.center}，当前候选数：{len(targets)}")
+                        logger.info(
+                            "点击目标：{}，当前候选数：{}",
+                            selected.center,
+                            len(targets),
+                        )
                         time.sleep(config.CLICK_DELAY)
 
                 now = time.perf_counter()
@@ -500,14 +555,19 @@ def run() -> int:
                 else:
                     time.sleep(0.001)
 
+                timing_now = time.perf_counter()
+                if timing_now - previous_timing_log >= config.LOG_DEBUG_INTERVAL:
+                    log_debug_timings((timing_now - loop_start) * 1000)
+                    previous_timing_log = timing_now
+
                 frame_budget = 1.0 / config.MAX_DETECTION_FPS
                 remaining = frame_budget - (time.perf_counter() - loop_start)
                 if remaining > 0:
                     time.sleep(remaining)
     except KeyboardInterrupt:
-        print("已停止。")
-    except Exception as exc:
-        print(f"程序错误：{exc}")
+        logger.info("已停止。")
+    except Exception:
+        logger.exception("程序错误")
         return 1
     finally:
         cv2.destroyAllWindows()

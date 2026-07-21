@@ -2,3 +2,5 @@
 __pycache__/
 .pytest_cache/
 *.py[cod]
+log/*.log
+log/*.zip
