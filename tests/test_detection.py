@@ -3,7 +3,12 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from main import find_color_target, resolve_aim_center, scaled_mouse_delta
+from main import (
+    find_color_target,
+    resolve_aim_center,
+    resolve_region,
+    scaled_mouse_delta,
+)
 
 
 def cyan_circle_frame(
@@ -60,3 +65,35 @@ def test_auto_cropped_region_keeps_real_screen_center() -> None:
     region = {"left": 0, "top": 80, "width": 1920, "height": 880}
 
     assert resolve_aim_center(FakeCapture(), region) == (960, 460)
+
+
+def test_second_monitor_uses_its_absolute_screen_coordinates(monkeypatch) -> None:
+    class FakeCapture:
+        monitors = [
+            {"left": -1920, "top": 0, "width": 3840, "height": 1440},
+            {"left": 0, "top": 0, "width": 1920, "height": 1080},
+            {"left": 1920, "top": -100, "width": 2560, "height": 1440},
+        ]
+
+    monkeypatch.setattr("main.MONITOR_INDEX", 2)
+
+    assert resolve_region(FakeCapture()) == {
+        "left": 1920,
+        "top": -20,
+        "width": 2560,
+        "height": 1240,
+    }
+
+
+def test_invalid_monitor_index_has_actionable_error(monkeypatch) -> None:
+    class FakeCapture:
+        monitors = [{}, {"left": 0, "top": 0, "width": 1920, "height": 1080}]
+
+    monkeypatch.setattr("main.MONITOR_INDEX", 2)
+
+    try:
+        resolve_region(FakeCapture())
+    except ValueError as exc:
+        assert "MONITOR_INDEX=2" in str(exc)
+    else:
+        raise AssertionError("应当提示无效的显示器索引")

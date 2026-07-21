@@ -20,9 +20,14 @@ import numpy as np
 
 # ------------------------------ 配置参数 ------------------------------
 
-# None 表示使用主显示器。为了降低延迟，也可以手动指定，例如：
+# None 表示使用 MONITOR_INDEX 指定的物理显示器。为了降低延迟，也可以手动指定，例如：
 # ROI = (0, 0, 1920, 1080)
 ROI: tuple[int, int, int, int] | None = None
+
+# mss 的 0 表示所有显示器，1、2、3……表示物理显示器。
+# 这里不要使用 0：多屏拼接图会把另一块屏幕也带进检测，准星中心也不再明确。
+# 游戏在第二块屏幕时改为 2。
+MONITOR_INDEX = 1
 
 # ROI 为 None 时，自动去掉顶部 HUD 和底部武器区域。
 # 默认 1920x1080 屏幕大约截取 y=80 到 y=960 的游戏区域。
@@ -66,10 +71,12 @@ DEBUG_SIZE = (960, 540)
 
 F8_VK = 0x77  # 切换自动瞄准和点击
 F9_VK = 0x78  # 全局停止，即使游戏处于焦点状态也有效
+Q_VK = 0x51
+ESC_VK = 0x1B
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
-WINDOW_NAME = "AimLab 检测器"
+WINDOW_NAME = "AimLab Debug"
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +215,7 @@ def resolve_region(capture: Any) -> dict[str, int]:
     """把 ROI 配置转换为 mss 可以使用的区域字典。"""
 
     if ROI is None:
-        monitor = capture.monitors[1]
+        monitor = selected_monitor(capture)
         top = min(AUTO_CROP_TOP, int(monitor["height"]) // 4)
         bottom = min(AUTO_CROP_BOTTOM, int(monitor["height"]) // 4)
         return {
@@ -222,6 +229,17 @@ def resolve_region(capture: Any) -> dict[str, int]:
     if width <= 0 or height <= 0:
         raise ValueError("ROI 的宽度和高度必须大于零")
     return {"left": left, "top": top, "width": width, "height": height}
+
+
+def selected_monitor(capture: Any) -> dict[str, int]:
+    """返回配置的物理显示器，并给出清晰的索引错误提示。"""
+
+    monitor_count = len(capture.monitors) - 1
+    if not 1 <= MONITOR_INDEX <= monitor_count:
+        raise ValueError(
+            f"MONITOR_INDEX={MONITOR_INDEX} 无效，可用物理显示器索引为 1 到 {monitor_count}"
+        )
+    return capture.monitors[MONITOR_INDEX]
 
 
 def capture_frame(capture: Any, region: dict[str, int]) -> np.ndarray:
@@ -242,7 +260,7 @@ def resolve_aim_center(capture: Any, region: dict[str, int]) -> tuple[int, int]:
     if AIM_CENTER is not None:
         return AIM_CENTER
     if ROI is None:
-        monitor = capture.monitors[1]
+        monitor = selected_monitor(capture)
         screen_center = (
             int(monitor["left"]) + int(monitor["width"]) // 2,
             int(monitor["top"]) + int(monitor["height"]) // 2,
@@ -310,10 +328,11 @@ def draw_debug(
         cv2.rectangle(view, (x, y), (x + width, y + height), color, thickness)
         cv2.circle(view, target.center, 4, (255, 0, 255), -1)
 
-    status = "已开启" if armed else "安全模式"
+    # OpenCV 自带字体不支持中文，因此调试叠字使用 ASCII，避免显示方框乱码。
+    status = "ARMED" if armed else "SAFE"
     cv2.putText(
         view,
-        f"{status} | 目标数={len(targets)} | FPS={fps:.0f} | F8切换 | F9停止",
+        f"{status} | targets={len(targets)} | FPS={fps:.0f} | F8 toggle | F9/Q/ESC stop",
         (12, 28),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.7,
@@ -326,6 +345,23 @@ def draw_debug(
     if scale < 1.0:
         view = cv2.resize(view, (int(width * scale), int(height * scale)))
     return view
+
+
+def open_debug_window(region: dict[str, int]) -> None:
+    """创建并定位调试窗口，避免多屏时窗口跑到不可见区域。"""
+
+    cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+    cv2.resizeWindow(WINDOW_NAME, *DEBUG_SIZE)
+    cv2.moveWindow(WINDOW_NAME, region["left"] + 20, region["top"] + 20)
+
+
+def debug_window_closed() -> bool:
+    """判断用户是否点击了调试窗口的关闭按钮。"""
+
+    try:
+        return cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1
+    except cv2.error:
+        return True
 
 
 def run() -> int:
@@ -348,18 +384,18 @@ def run() -> int:
             region = resolve_region(capture)
             aim_center = resolve_aim_center(capture, region)
             print(f"截图区域：{region}")
+            print(f"显示器索引：{MONITOR_INDEX if ROI is None else 'ROI'}")
             print(f"准星中心：{aim_center}")
             print(f"检测缩放/FPS：{DETECT_SCALE:.2f}/{MAX_DETECTION_FPS}")
             print("检测方式：HSV 找色")
             print(f"自动点击：{'开启' if armed else '关闭'} | F8 切换 | F9 停止")
 
             if SHOW_DEBUG:
-                cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
-                cv2.resizeWindow(WINDOW_NAME, *DEBUG_SIZE)
+                open_debug_window(region)
 
             while True:
                 loop_start = time.perf_counter()
-                if key_down(F9_VK):
+                if key_down(F9_VK) or key_down(Q_VK) or key_down(ESC_VK):
                     break
 
                 f8_now = key_down(F8_VK)
@@ -415,6 +451,8 @@ def run() -> int:
                     )
                     key = cv2.waitKey(1) & 0xFF
                     if key in (ord("q"), 27):
+                        break
+                    if debug_window_closed():
                         break
                 else:
                     time.sleep(0.001)
