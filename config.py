@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 
-# None 表示使用 MONITOR_INDEX 指定的物理显示器；ROI 坐标是绝对屏幕坐标。
-ROI: tuple[int, int, int, int] | None = None
+# 1920×1080 画面中央的半尺寸 ROI；坐标使用绝对屏幕坐标。
+ROI: tuple[int, int, int, int] | None = (480, 270, 960, 540)
 
 # mss 的 0 表示所有显示器，1、2、3……表示物理显示器。
 # 不建议使用 0，否则另一块屏幕也会进入检测区域。

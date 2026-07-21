@@ -65,6 +65,7 @@ def test_full_monitor_region_keeps_real_screen_center(monkeypatch) -> None:
 
     region = {"left": 0, "top": 0, "width": 1920, "height": 1080}
     monkeypatch.setattr(config, "MONITOR_INDEX", 1)
+    monkeypatch.setattr(config, "ROI", None)
 
     assert resolve_aim_center(FakeCapture(), region) == (960, 540)
 
@@ -96,6 +97,7 @@ def test_second_monitor_uses_its_absolute_screen_coordinates(monkeypatch) -> Non
         ]
 
     monkeypatch.setattr(config, "MONITOR_INDEX", 2)
+    monkeypatch.setattr(config, "ROI", None)
 
     assert resolve_region(FakeCapture()) == {
         "left": 1920,
@@ -110,6 +112,7 @@ def test_invalid_monitor_index_has_actionable_error(monkeypatch) -> None:
         monitors = [{}, {"left": 0, "top": 0, "width": 1920, "height": 1080}]
 
     monkeypatch.setattr(config, "MONITOR_INDEX", 2)
+    monkeypatch.setattr(config, "ROI", None)
 
     try:
         resolve_region(FakeCapture())
