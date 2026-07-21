@@ -11,7 +11,6 @@ import ctypes
 import os
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import cv2
@@ -20,9 +19,6 @@ import numpy as np
 
 
 # ------------------------------ 配置参数 ------------------------------
-
-PROJECT_DIR = Path(__file__).resolve().parent
-MODEL_PATH = PROJECT_DIR / "models" / "best.pt"
 
 # None 表示使用主显示器。为了降低延迟，也可以手动指定，例如：
 # ROI = (0, 0, 1920, 1080)
@@ -67,11 +63,6 @@ START_ARMED = True
 # 调试窗口可能抢走游戏焦点，因此默认关闭。
 SHOW_DEBUG = False
 DEBUG_SIZE = (960, 540)
-
-# YOLO 需要主动开启，并且只加载本地自定义模型。
-USE_YOLO = False
-YOLO_CONFIDENCE = 0.35
-YOLO_CLASS_ID = 0
 
 F8_VK = 0x77  # 切换自动瞄准和点击
 F9_VK = 0x78  # 全局停止，即使游戏处于焦点状态也有效
@@ -161,67 +152,8 @@ def find_color_target(frame: np.ndarray) -> Target | None:
     return max(find_color_targets(frame), key=lambda target: target.score, default=None)
 
 
-def load_yolo_model() -> Any | None:
-    """只有主动开启且存在本地模型时才加载 YOLO。"""
-
-    if not USE_YOLO:
-        return None
-    if not MODEL_PATH.is_file():
-        print(f"YOLO 未启用：找不到模型 {MODEL_PATH}")
-        return None
-
-    try:
-        from ultralytics import YOLO
-    except ImportError:
-        print("YOLO 未启用：请运行 uv sync --extra yolo 安装可选依赖")
-        return None
-
-    try:
-        return YOLO(str(MODEL_PATH))
-    except Exception as exc:  # 外部模型或运行环境异常
-        print(f"YOLO 未启用：加载模型失败 {MODEL_PATH}：{exc}")
-        return None
-
-
-def find_yolo_targets(frame: np.ndarray, model: Any) -> list[Target]:
-    """使用本地 YOLO 模型返回目标框。"""
-
-    if frame.shape[2] == 4:
-        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    try:
-        results = model.predict(source=frame, conf=YOLO_CONFIDENCE, verbose=False)
-    except Exception as exc:  # 外部运行环境异常
-        print(f"YOLO 推理失败，改用 HSV 找色：{exc}")
-        return []
-
-    candidates: list[Target] = []
-    for result in results:
-        boxes = getattr(result, "boxes", None)
-        if boxes is None:
-            continue
-        for index in range(len(boxes)):
-            class_id = int(boxes.cls[index].item()) if boxes.cls is not None else 0
-            if class_id != YOLO_CLASS_ID:
-                continue
-
-            x1, y1, x2, y2 = [int(value) for value in boxes.xyxy[index].tolist()]
-            width, height = max(0, x2 - x1), max(0, y2 - y1)
-            if width == 0 or height == 0:
-                continue
-            candidates.append(
-                Target(
-                    center=(x1 + width // 2, y1 + height // 2),
-                    bbox=(x1, y1, width, height),
-                    area=float(width * height),
-                    score=float(boxes.conf[index].item()),
-                    source="YOLO",
-                )
-            )
-    return candidates
-
-
-def find_targets(frame: np.ndarray, model: Any | None = None) -> list[Target]:
-    """优先使用 YOLO 结果，否则使用 HSV 找色结果。"""
+def find_targets(frame: np.ndarray) -> list[Target]:
+    """缩放图像后使用 HSV 找出所有目标，并还原目标坐标。"""
 
     scale = min(max(DETECT_SCALE, 0.25), 1.0)
     detection_frame = frame
@@ -233,11 +165,6 @@ def find_targets(frame: np.ndarray, model: Any | None = None) -> list[Target]:
             fy=scale,
             interpolation=cv2.INTER_AREA,
         )
-
-    if model is not None:
-        targets = find_yolo_targets(detection_frame, model)
-        if targets:
-            return [_restore_target(target, scale) for target in targets]
     return [_restore_target(target, scale) for target in find_color_targets(detection_frame)]
 
 
@@ -259,7 +186,6 @@ def _restore_target(target: Target, scale: float) -> Target:
         score=target.score,
         source=target.source,
     )
-
 
 def choose_target(
     targets: list[Target], aim_center: tuple[int, int]
@@ -421,11 +347,10 @@ def run() -> int:
         with mss.MSS() as capture:
             region = resolve_region(capture)
             aim_center = resolve_aim_center(capture, region)
-            model = load_yolo_model()
             print(f"截图区域：{region}")
             print(f"准星中心：{aim_center}")
             print(f"检测缩放/FPS：{DETECT_SCALE:.2f}/{MAX_DETECTION_FPS}")
-            print(f"检测方式：{'YOLO，失败时回退 HSV' if model else 'HSV 找色'}")
+            print("检测方式：HSV 找色")
             print(f"自动点击：{'开启' if armed else '关闭'} | F8 切换 | F9 停止")
 
             if SHOW_DEBUG:
@@ -444,7 +369,7 @@ def run() -> int:
                 previous_f8 = f8_now
 
                 frame = capture_frame(capture, region)
-                targets = find_targets(frame, model)
+                targets = find_targets(frame)
                 selected = choose_target(targets, aim_center)
 
                 if not targets:

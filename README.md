@@ -2,20 +2,12 @@
 
 一个尽量精简的 Windows 示例项目：使用 `mss` 截取屏幕，OpenCV HSV 找色定位 Aim Lab 青绿色小球，并通过相对鼠标移动让准星靠近目标后点击。
 
-默认不需要 YOLO。只有在本地放入适合 Aim Lab 的模型并主动打开 `main.py` 中的 `USE_YOLO = True` 时，才会使用 YOLO；程序不会自动下载通用模型。
-
 ## 安装
 
 需要安装 [uv](https://docs.astral.sh/uv/)。在项目目录执行：
 
 ```powershell
 uv sync
-```
-
-如果要启用本地 YOLO 模型：
-
-```powershell
-uv sync --extra yolo
 ```
 
 ## 运行
@@ -71,29 +63,6 @@ SHOW_DEBUG = True
 默认检测频率为 30 FPS，目标是减少屏幕采集对游戏帧率的影响；检测使用 75% 缩放图像，最终坐标会还原到原画面。
 
 自动裁剪时，程序会把真实屏幕中心转换为 ROI 内的准星中心，不会因为顶部和底部裁剪不对称而产生固定偏移。
-
-## 可选 YOLO
-
-将自定义模型放到：
-
-```text
-models/best.pt
-```
-
-然后将 `main.py` 中的：
-
-```python
-USE_YOLO = True
-```
-
-并执行：
-
-```powershell
-uv sync --extra yolo
-uv run main.py
-```
-
-YOLO 加载或推理失败时会回退到 OpenCV 找色。
 
 ## 测试
 
