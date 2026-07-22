@@ -6,10 +6,12 @@ import config
 
 from main import (
     find_color_target,
+    choose_locked_target,
     resolve_aim_center,
     resolve_region,
     scaled_mouse_delta,
 )
+from main import Target
 
 
 def cyan_circle_frame(
@@ -54,6 +56,25 @@ def test_scaled_mouse_delta_points_toward_target() -> None:
 
     assert dx > 0
     assert dy < 0
+
+
+def test_scaled_mouse_delta_limits_large_move() -> None:
+    dx, dy = scaled_mouse_delta((1000, 1000), (0, 0))
+
+    assert (dx * dx + dy * dy) ** 0.5 <= 120
+
+
+def test_locked_target_does_not_switch_to_nearer_target() -> None:
+    locked = Target((100, 100), (90, 90, 20, 20), 300, 300, "HSV")
+    nearer_to_aim = Target((160, 100), (150, 90, 20, 20), 300, 300, "HSV")
+
+    selected = choose_locked_target(
+        [locked, nearer_to_aim],
+        aim_center=(160, 100),
+        locked_center=locked.center,
+    )
+
+    assert selected == locked
 
 
 def test_full_monitor_region_keeps_real_screen_center(monkeypatch) -> None:

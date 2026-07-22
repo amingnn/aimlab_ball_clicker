@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import sys
 import time
 from dataclasses import dataclass
@@ -21,6 +22,11 @@ import numpy as np
 from loguru import logger
 
 import config
+
+
+# 运行保护常量：不改动 config.py 中用户已有的调参。
+MAX_MOUSE_STEP = 120
+TARGET_LOCK_DISTANCE = 180
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +227,31 @@ def choose_target(
 
 
 @debug_timed
+def choose_locked_target(
+    targets: list[Target],
+    aim_center: tuple[int, int],
+    locked_center: tuple[int, int] | None,
+) -> Target | None:
+    """优先保持当前目标，避免多个目标接近时来回切换。"""
+
+    if locked_center is not None and targets:
+        locked_target = min(
+            targets,
+            key=lambda target: (
+                (target.center[0] - locked_center[0]) ** 2
+                + (target.center[1] - locked_center[1]) ** 2
+            ),
+        )
+        locked_distance = math.hypot(
+            locked_target.center[0] - locked_center[0],
+            locked_target.center[1] - locked_center[1],
+        )
+        if locked_distance <= TARGET_LOCK_DISTANCE:
+            return locked_target
+    return choose_target(targets, aim_center)
+
+
+@debug_timed
 def resolve_region(capture: Any) -> dict[str, int]:
     """把 ROI 配置转换为 mss 可以使用的区域字典。"""
 
@@ -312,6 +343,11 @@ def scaled_mouse_delta(
         dx = 1 if raw_dx > 0 else -1
     if raw_dy and dy == 0:
         dy = 1 if raw_dy > 0 else -1
+    step_length = math.hypot(dx, dy)
+    if step_length > MAX_MOUSE_STEP:
+        scale = MAX_MOUSE_STEP / step_length
+        dx = int(dx * scale)
+        dy = int(dy * scale)
     return dx, dy
 
 
@@ -449,6 +485,7 @@ def run() -> int:
     armed = config.START_ARMED
     can_click = True
     last_clicked_center: tuple[int, int] | None = None
+    locked_target_center: tuple[int, int] | None = None
     last_click_time = 0.0
     previous_f8 = False
     previous_time = time.perf_counter()
@@ -496,7 +533,15 @@ def run() -> int:
 
                 frame = capture_frame(capture, region)
                 targets = find_targets(frame)
-                selected = choose_target(targets, aim_center)
+                selected = choose_locked_target(
+                    targets,
+                    aim_center,
+                    locked_target_center,
+                )
+                if selected is None:
+                    locked_target_center = None
+                else:
+                    locked_target_center = selected.center
 
                 if not targets:
                     can_click = True
