@@ -61,7 +61,7 @@ def test_scaled_mouse_delta_points_toward_target() -> None:
 def test_scaled_mouse_delta_limits_large_move() -> None:
     dx, dy = scaled_mouse_delta((1000, 1000), (0, 0))
 
-    assert (dx * dx + dy * dy) ** 0.5 <= 120
+    assert (dx * dx + dy * dy) ** 0.5 <= config.MAX_MOUSE_STEP
 
 
 def test_locked_target_does_not_switch_to_nearer_target() -> None:

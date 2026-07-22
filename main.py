@@ -24,11 +24,6 @@ from loguru import logger
 import config
 
 
-# 运行保护常量：不改动 config.py 中用户已有的调参。
-MAX_MOUSE_STEP = 120
-TARGET_LOCK_DISTANCE = 180
-
-
 @dataclass(frozen=True, slots=True)
 class Target:
     """保存目标在截图区域中的坐标和筛选信息。"""
@@ -246,7 +241,7 @@ def choose_locked_target(
             locked_target.center[0] - locked_center[0],
             locked_target.center[1] - locked_center[1],
         )
-        if locked_distance <= TARGET_LOCK_DISTANCE:
+        if locked_distance <= config.TARGET_LOCK_DISTANCE:
             return locked_target
     return choose_target(targets, aim_center)
 
@@ -344,8 +339,8 @@ def scaled_mouse_delta(
     if raw_dy and dy == 0:
         dy = 1 if raw_dy > 0 else -1
     step_length = math.hypot(dx, dy)
-    if step_length > MAX_MOUSE_STEP:
-        scale = MAX_MOUSE_STEP / step_length
+    if step_length > config.MAX_MOUSE_STEP:
+        scale = config.MAX_MOUSE_STEP / step_length
         dx = int(dx * scale)
         dy = int(dy * scale)
     return dx, dy
