@@ -21,7 +21,7 @@ uv sync
 uv run main.py
 ```
 
-编辑 `config.yaml` 后重启程序。`ROI` 使用 Windows 虚拟桌面的绝对坐标 `[left, top, width, height]`；`AIM_CENTER` 使用 ROI 内坐标，设置为 `null` 时使用 ROI 中心。
+编辑 `config.yaml` 后重启程序。`ROI` 使用所选输出内的坐标 `[left, top, width, height]`；`AIM_CENTER` 使用 ROI 内坐标，设置为 `null` 时自动使用所选输出的屏幕中心。
 
 默认目标颜色接近：
 

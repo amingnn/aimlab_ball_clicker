@@ -1,5 +1,5 @@
 # 截图与坐标
-ROI: [300, 100, 1320, 980]       # 截图区域
+ROI: [300, 200, 1200, 800]       # 截图区域
 DXCAM_OUTPUT_INDEX: 1            # 输出编号
 AIM_CENTER: null                 # 准星坐标
 
@@ -7,10 +7,10 @@ AIM_CENTER: null                 # 准星坐标
 DETECT_SCALE: 0.25               # 检测缩放
 DETECT_INTERPOLATION: nearest    # 缩放插值
 FALLBACK_FULL_RESOLUTION: true   # 原图复查
-MAX_DETECTION_FPS: 40            # 检测频率
-HSV_LOW: [75, 80, 100]           # 颜色下限
-HSV_HIGH: [100, 255, 255]        # 颜色上限
-MIN_AREA: 80                     # 面积下限
+MAX_DETECTION_FPS: 60           # 检测频率
+HSV_LOW: [78, 201, 150]          # 颜色下限
+HSV_HIGH: [105, 240, 255]        # 颜色上限
+MIN_AREA: 10                     # 面积下限
 MAX_AREA: 100000                 # 面积上限
 MIN_CIRCULARITY: 0.55            # 圆形下限
 MIN_ASPECT_RATIO: 0.65           # 宽高下限
@@ -18,15 +18,13 @@ MAX_ASPECT_RATIO: 1.35           # 宽高上限
 MORPH_KERNEL_SIZE: 3             # 形态核
 
 # 鼠标与点击
-DIRECT_CLICK_AFTER_MOVE: true    # 移动点击
-DIRECT_CLICK_MAX_RESIDUAL: 0    # 预测误差
-MOUSE_GAIN: 1.3                  # 鼠标增益
-DEADZONE: 20                     # 点击死区
-CLICK_DELAY: 0.0                 # 点击间隔
+MOUSE_GAIN: 1.9                  # 鼠标增益
+DEADZONE: 18                     # 点击死区
+CLICK_DELAY: 0                   # 点击间隔
 CLICK_HOLD_TIME: 0.005           # 按键时长
 REARM_DISTANCE: 35               # 重锁距离
-MAX_MOUSE_STEP: 80               # 步长上限
-TARGET_LOCK_DISTANCE: 150        # 锁定范围
+MAX_MOUSE_STEP: 200              # 步长上限
+TARGET_LOCK_DISTANCE: 500        # 锁定范围
 MIN_TARGET_SHIFT_AFTER_MOVE: 8   # 最小位移
 FAST_MOVE_REFRESH_PIXELS: 1      # 刷新阈值
 MAX_SAME_FRAME_MOVE_RETRIES: 1   # 重试次数
@@ -34,11 +32,13 @@ SAME_TARGET_MOVE_INTERVAL: 0.025 # 重试间隔
 MAX_CLICK_RETRIES: 2             # 点击重试
 
 # 运行控制
-EMPTY_TARGET_STOP_SECONDS: 2.0   # 空目标时限
-AUTO_STOP_SECONDS: 75.0          # 自动时限
-START_ARMED: false               # 启动点击
+EMPTY_TARGET_STOP_SECONDS: 10.0  # 空目标时限
+AUTO_STOP_SECONDS: 100.0          # 自动时限
+START_ARMED: true                # 启动点击
+CLICK_ENABLED: false              # 点击开关
 
 # 调试窗口
-SHOW_DEBUG: true                 # 显示窗口
-DEBUG_SIZE: [960, 540]           # 窗口尺寸
-DEBUG_TIMING: true               # 显示耗时
+SHOW_DEBUG: false                # 显示窗口
+DEBUG_SIZE: [1920, 1080]         # 窗口尺寸
+DEBUG_TIMING: false              # 显示耗时
+LOG_LEVEL: DEBUG                 # 日志等级
