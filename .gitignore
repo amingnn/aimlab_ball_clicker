@@ -4,3 +4,5 @@ __pycache__/
 *.py[cod]
 log/*.log
 log/*.zip
+log/debug_latest.jpg
+log/runtime.json

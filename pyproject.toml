@@ -1,20 +1,13 @@
 [project]
 name = "aimlab-ball-clicker"
 version = "0.1.0"
-description = "基于 HSV 找色的 Aim Lab 小球检测器"
+description = "基于 dxcam 和 HSV 找色的 Aim Lab 小球检测器"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "dxcam>=0.0.5",
     "loguru>=0.7.2",
-    "mss>=10.0.0",
+    "numpy>=2.0.0",
     "opencv-python>=4.10.0",
+    "pyyaml>=6.0.2",
 ]
-
-[dependency-groups]
-dev = [
-    "pytest>=8.0.0",
-]
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["tests"]

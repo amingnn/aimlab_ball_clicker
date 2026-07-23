@@ -15,13 +15,117 @@ from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
 from typing import Any
+from ctypes import wintypes
 
 import cv2
-import mss
 import numpy as np
 from loguru import logger
+import yaml
 
-import config
+
+CONFIG_FILE = Path(__file__).resolve().with_name("config.yaml")
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+INPUT_MOUSE = 0
+F8_VK = 0x77
+F9_VK = 0x78
+Q_VK = 0x51
+ESC_VK = 0x1B
+WINDOW_NAME = "AimLab Debug"
+CLICK_LOG_INTERVAL = 0.25
+LOG_DEBUG_INTERVAL = 1.0
+
+
+class Config(dict[str, Any]):
+    """Attribute-style access to the single YAML configuration object."""
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self[name]
+        except KeyError as error:
+            raise AttributeError(name) from error
+
+
+CONFIG_DEFAULTS: dict[str, Any] = {
+    "ROI": [300, 100, 1320, 980],
+    "DXCAM_OUTPUT_INDEX": 0,
+    "AIM_CENTER": None,
+    "DETECT_SCALE": 0.25,
+    "DETECT_INTERPOLATION": "nearest",
+    "FALLBACK_FULL_RESOLUTION": True,
+    "MAX_DETECTION_FPS": 40,
+    "HSV_LOW": [75, 80, 100],
+    "HSV_HIGH": [100, 255, 255],
+    "MIN_AREA": 80,
+    "MAX_AREA": 100_000,
+    "MIN_CIRCULARITY": 0.55,
+    "MIN_ASPECT_RATIO": 0.65,
+    "MAX_ASPECT_RATIO": 1.35,
+    "MORPH_KERNEL_SIZE": 3,
+    "DIRECT_CLICK_AFTER_MOVE": True,
+    "DIRECT_CLICK_MAX_RESIDUAL": 20,
+    "MOUSE_GAIN": 1.3,
+    "DEADZONE": 20,
+    "CLICK_DELAY": 0.0,
+    "CLICK_HOLD_TIME": 0.005,
+    "REARM_DISTANCE": 35,
+    "MAX_MOUSE_STEP": 80,
+    "TARGET_LOCK_DISTANCE": 150,
+    "MIN_TARGET_SHIFT_AFTER_MOVE": 8,
+    "FAST_MOVE_REFRESH_PIXELS": 1,
+    "MAX_SAME_FRAME_MOVE_RETRIES": 1,
+    "SAME_TARGET_MOVE_INTERVAL": 0.025,
+    "MAX_CLICK_RETRIES": 2,
+    "EMPTY_TARGET_STOP_SECONDS": 2.0,
+    "AUTO_STOP_SECONDS": 75.0,
+    "START_ARMED": False,
+    "SHOW_DEBUG": True,
+    "DEBUG_SIZE": None,
+    "DEBUG_TIMING": True,
+}
+
+
+def load_config() -> Config:
+    """Load the only project configuration file and reject unknown fields."""
+
+    try:
+        with CONFIG_FILE.open("r", encoding="utf-8") as config_file:
+            values = yaml.safe_load(config_file) or {}
+    except FileNotFoundError as error:
+        raise RuntimeError(f"缺少配置文件：{CONFIG_FILE}") from error
+    except yaml.YAMLError as error:
+        raise RuntimeError(f"配置文件 YAML 格式错误：{error}") from error
+    if not isinstance(values, dict):
+        raise ValueError("config.yaml 顶层必须是对象")
+    unknown = set(values) - set(CONFIG_DEFAULTS)
+    if unknown:
+        raise ValueError(f"config.yaml 存在多余字段：{sorted(unknown)}")
+    merged = {**CONFIG_DEFAULTS, **values}
+    return Config(merged)
+
+
+config = load_config()
+_CONFIG_MTIME_NS = CONFIG_FILE.stat().st_mtime_ns
+
+
+def reload_config() -> bool:
+    """Reload YAML values; region and window changes still require a restart."""
+
+    global config, _CONFIG_MTIME_NS
+    try:
+        mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+    except FileNotFoundError as error:
+        raise RuntimeError(f"缺少配置文件：{CONFIG_FILE}") from error
+    if mtime_ns == _CONFIG_MTIME_NS:
+        return False
+    next_config = load_config()
+    if next_config == config:
+        _CONFIG_MTIME_NS = mtime_ns
+        return False
+    config = next_config
+    _CONFIG_MTIME_NS = mtime_ns
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,25 +142,47 @@ class Target:
 _DEBUG_TIMINGS: dict[str, float] = {}
 
 
+class _MouseInput(ctypes.Structure):
+    """保存 Windows SendInput 所需的鼠标输入结构。"""
+
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _Input(ctypes.Structure):
+    """保存 Windows SendInput 的通用输入结构。"""
+
+    _fields_ = [
+        ("type", wintypes.DWORD),
+        ("mi", _MouseInput),
+    ]
+
+
 def setup_logging() -> None:
     """配置终端和项目日志文件两个 Loguru 输出目标。"""
 
-    log_directory = Path(__file__).resolve().parent / config.LOG_DIRECTORY
+    log_directory = Path(__file__).resolve().parent / "log"
     log_directory.mkdir(parents=True, exist_ok=True)
-    log_file = log_directory / config.LOG_FILENAME
+    log_file = log_directory / "aimlab.log"
     log_format = (
         "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
         "<level>{level: <8}</level> | {message}"
     )
 
     logger.remove()
-    logger.add(sys.stderr, level=config.LOG_LEVEL, format=log_format, colorize=True)
+    logger.add(sys.stderr, level="DEBUG", format=log_format, colorize=True)
     logger.add(
         log_file,
-        level=config.LOG_LEVEL,
+        level="DEBUG",
         format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {message}",
-        rotation=config.LOG_ROTATION,
-        retention=config.LOG_RETENTION,
+        rotation="10 MB",
+        retention="7 days",
         encoding="utf-8",
     )
     logger.info("日志文件：{}", log_file)
@@ -92,6 +218,81 @@ def debug_timed(function):
     return timed_function
 
 
+class _DxcamCapture:
+    """把 dxcam 包装为按渲染帧顺序提供图像的截图源。"""
+
+    def __init__(self, camera: Any) -> None:
+        self.camera = camera
+        self.last_ticks: Any = None
+        self.last_frame: np.ndarray | None = None
+
+    def get_latest_frame(self) -> np.ndarray:
+        """等待下一张新帧，避免同一画面被重复用于鼠标移动。"""
+
+        deadline = time.perf_counter() + 0.02
+        while time.perf_counter() < deadline:
+            frame = self.camera.get_latest_frame()
+            ticks = self.camera.latest_frame_ticks
+            if frame is not None and ticks != self.last_ticks:
+                self.last_ticks = ticks
+                self.last_frame = frame
+                return frame
+            time.sleep(0.0005)
+
+        if self.last_frame is None:
+            raise RuntimeError("dxcam 未能返回有效帧")
+        return self.last_frame
+
+    def stop(self) -> None:
+        """停止 dxcam 后台捕获线程。"""
+
+        self.camera.stop()
+
+
+@debug_timed
+def create_capture_source(region: dict[str, int]) -> _DxcamCapture:
+    """Create the one supported screen capture source: dxcam."""
+
+    try:
+        import dxcam
+
+        camera = dxcam.create(
+            output_idx=config.DXCAM_OUTPUT_INDEX,
+            output_color="BGRA",
+        )
+        camera.start(
+            target_fps=240,
+            region=(
+                region["left"],
+                region["top"],
+                region["left"] + region["width"],
+                region["top"] + region["height"],
+            ),
+            video_mode=True,
+        )
+        deadline = time.perf_counter() + 1.0
+        while time.perf_counter() < deadline:
+            if camera.get_latest_frame() is not None:
+                source = _DxcamCapture(camera)
+                source.last_ticks = camera.latest_frame_ticks
+                source.last_frame = camera.get_latest_frame()
+                logger.info("截图后端：dxcam，输出编号：{}，按新帧同步", config.DXCAM_OUTPUT_INDEX)
+                return source
+            time.sleep(0.001)
+        raise RuntimeError("dxcam 启动后没有返回有效帧")
+    except ImportError as error:
+        raise RuntimeError("缺少 dxcam 依赖，请先安装项目依赖") from error
+
+
+@debug_timed
+def close_capture_source(source: Any) -> None:
+    """Stop the dxcam capture source."""
+
+    stop = getattr(source, "stop", None)
+    if callable(stop):
+        stop()
+
+
 @debug_timed
 def color_mask(frame: np.ndarray) -> np.ndarray:
     """根据配置的目标颜色创建并清理二值遮罩。"""
@@ -99,8 +300,7 @@ def color_mask(frame: np.ndarray) -> np.ndarray:
     if frame.ndim != 3 or frame.shape[2] not in (3, 4):
         raise ValueError("输入必须是 BGR 或 BGRA 图像")
 
-    # mss 返回 BGRA，而 OpenCV 没有 BGRA 直接转 HSV 的常量。
-    # 前三个通道本来就是 BGR，因此直接取前三个通道，避免完整转换。
+    # dxcam returns BGRA; the first three channels are already BGR.
     bgr = frame[:, :, :3] if frame.shape[2] == 4 else frame
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(
@@ -132,12 +332,14 @@ def find_color_targets(frame: np.ndarray) -> list[Target]:
         if perimeter == 0:
             continue
         circularity = 4.0 * np.pi * area / (perimeter * perimeter)
-        if circularity < config.MIN_CIRCULARITY:
-            continue
 
         x, y, width, height = cv2.boundingRect(contour)
         aspect_ratio = width / height if height else 0.0
-        if not config.MIN_ASPECT_RATIO <= aspect_ratio <= config.MAX_ASPECT_RATIO:
+        strict_shape = (
+            circularity >= config.MIN_CIRCULARITY
+            and config.MIN_ASPECT_RATIO <= aspect_ratio <= config.MAX_ASPECT_RATIO
+        )
+        if not strict_shape:
             continue
 
         moments = cv2.moments(contour)
@@ -173,14 +375,27 @@ def find_targets(frame: np.ndarray) -> list[Target]:
     scale = min(max(config.DETECT_SCALE, 0.25), 1.0)
     detection_frame = frame
     if scale != 1.0:
+        interpolation = (
+            cv2.INTER_NEAREST
+            if config.DETECT_INTERPOLATION == "nearest"
+            else cv2.INTER_AREA
+        )
         detection_frame = cv2.resize(
             frame,
             dsize=None,
             fx=scale,
             fy=scale,
-            interpolation=cv2.INTER_AREA,
+            interpolation=interpolation,
         )
-    return [_restore_target(target, scale) for target in find_color_targets(detection_frame)]
+    targets = find_color_targets(detection_frame)
+    if (
+        not targets
+        and scale != 1.0
+        and config.FALLBACK_FULL_RESOLUTION
+    ):
+        # 缩小图可能因插值或轮廓圆形度不足漏掉小球，仅在空结果时补一次原图检测。
+        return find_color_targets(frame)
+    return [_restore_target(target, scale) for target in targets]
 
 
 @debug_timed
@@ -203,7 +418,6 @@ def _restore_target(target: Target, scale: float) -> Target:
         source=target.source,
     )
 
-@debug_timed
 def choose_target(
     targets: list[Target], aim_center: tuple[int, int]
 ) -> Target | None:
@@ -221,7 +435,6 @@ def choose_target(
     )
 
 
-@debug_timed
 def choose_locked_target(
     targets: list[Target],
     aim_center: tuple[int, int],
@@ -246,73 +459,64 @@ def choose_locked_target(
     return choose_target(targets, aim_center)
 
 
-@debug_timed
-def resolve_region(capture: Any) -> dict[str, int]:
-    """把 ROI 配置转换为 mss 可以使用的区域字典。"""
-
-    if config.ROI is None:
-        monitor = selected_monitor(capture)
-        return {
-            "left": int(monitor["left"]),
-            "top": int(monitor["top"]),
-            "width": int(monitor["width"]),
-            "height": int(monitor["height"]),
-        }
+def resolve_region() -> dict[str, int]:
+    """Convert the absolute ROI to a dxcam region."""
 
     left, top, width, height = config.ROI
     if width <= 0 or height <= 0:
         raise ValueError("ROI 的宽度和高度必须大于零")
-    return {"left": left, "top": top, "width": width, "height": height}
+    return {"left": int(left), "top": int(top), "width": int(width), "height": int(height)}
 
 
 @debug_timed
-def selected_monitor(capture: Any) -> dict[str, int]:
-    """返回配置的物理显示器，并给出清晰的索引错误提示。"""
+def capture_frame(capture: _DxcamCapture) -> np.ndarray:
+    """Capture one BGRA frame from dxcam."""
 
-    monitor_count = len(capture.monitors) - 1
-    if not 1 <= config.MONITOR_INDEX <= monitor_count:
-        raise ValueError(
-            f"MONITOR_INDEX={config.MONITOR_INDEX} 无效，可用物理显示器索引为 1 到 {monitor_count}"
-        )
-    return capture.monitors[config.MONITOR_INDEX]
+    frame = capture.get_latest_frame()
+    if frame is None:
+        raise RuntimeError("dxcam 尚未返回首帧")
+    return frame
 
 
-@debug_timed
-def capture_frame(capture: Any, region: dict[str, int]) -> np.ndarray:
-    """截取一帧 mss BGRA 图像，避免不必要的颜色复制。"""
-
-    return np.asarray(capture.grab(region), dtype=np.uint8)
-
-
-@debug_timed
 def key_down(vk_code: int) -> bool:
     """读取 Windows 全局按键状态。"""
 
     return bool(ctypes.windll.user32.GetAsyncKeyState(vk_code) & 0x8000)
 
 
-@debug_timed
-def resolve_aim_center(capture: Any, region: dict[str, int]) -> tuple[int, int]:
-    """计算真实屏幕中心在当前截图区域中的坐标。"""
+def resolve_aim_center(region: dict[str, int]) -> tuple[int, int]:
+    """Resolve the crosshair center in local ROI coordinates."""
 
     if config.AIM_CENTER is not None:
-        return config.AIM_CENTER
-    monitor = selected_monitor(capture)
-    screen_center = (
-        int(monitor["left"]) + int(monitor["width"]) // 2,
-        int(monitor["top"]) + int(monitor["height"]) // 2,
-    )
-    return (
-        screen_center[0] - region["left"],
-        screen_center[1] - region["top"],
-    )
+        return tuple(config.AIM_CENTER)
+    return (region["width"] // 2, region["height"] // 2)
 
 
 @debug_timed
 def move_mouse_relative(dx: int, dy: int) -> None:
-    """向当前游戏窗口发送相对鼠标移动。"""
+    """使用 SendInput 向当前游戏窗口发送一条相对鼠标移动。"""
 
-    ctypes.windll.user32.mouse_event(config.MOUSEEVENTF_MOVE, int(dx), int(dy), 0, 0)
+    user32 = ctypes.windll.user32
+    user32.SendInput.argtypes = (
+        wintypes.UINT,
+        ctypes.POINTER(_Input),
+        ctypes.c_int,
+    )
+    user32.SendInput.restype = wintypes.UINT
+    event = _Input(
+        INPUT_MOUSE,
+        _MouseInput(
+            int(dx),
+            int(dy),
+            0,
+            MOUSEEVENTF_MOVE,
+            0,
+            0,
+        ),
+    )
+    sent = user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_Input))
+    if sent != 1:
+        raise ctypes.WinError()
 
 
 @debug_timed
@@ -320,14 +524,32 @@ def left_click() -> None:
     """发送一次鼠标左键点击。"""
 
     user32 = ctypes.windll.user32
-    user32.mouse_event(config.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-    user32.mouse_event(config.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    user32.SendInput.argtypes = (
+        wintypes.UINT,
+        ctypes.POINTER(_Input),
+        ctypes.c_int,
+    )
+    user32.SendInput.restype = wintypes.UINT
+    down = _Input(
+        INPUT_MOUSE,
+        _MouseInput(0, 0, 0, MOUSEEVENTF_LEFTDOWN, 0, 0),
+    )
+    sent = user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(_Input))
+    if sent != 1:
+        raise ctypes.WinError()
+    if config.CLICK_HOLD_TIME > 0:
+        time.sleep(config.CLICK_HOLD_TIME)
+    up = _Input(
+        INPUT_MOUSE,
+        _MouseInput(0, 0, 0, MOUSEEVENTF_LEFTUP, 0, 0),
+    )
+    sent = user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(_Input))
+    if sent != 1:
+        raise ctypes.WinError()
 
 
 @debug_timed
-def scaled_mouse_delta(
-    target_center: tuple[int, int], aim_center: tuple[int, int]
-) -> tuple[int, int]:
+def scaled_mouse_delta(target_center: tuple[int, int], aim_center: tuple[int, int]) -> tuple[int, int]:
     """把屏幕偏移量转换为不会被舍入成零的相对鼠标增量。"""
 
     raw_dx = target_center[0] - aim_center[0]
@@ -344,6 +566,129 @@ def scaled_mouse_delta(
         dx = int(dx * scale)
         dy = int(dy * scale)
     return dx, dy
+
+
+@debug_timed
+def move_reaches_target(
+    raw_dx: int, raw_dy: int, move_dx: int, move_dy: int
+) -> bool:
+    """根据鼠标增益估算移动后剩余误差，判断是否可以直接点击。"""
+
+    gain = abs(float(config.MOUSE_GAIN))
+    if gain == 0:
+        return False
+    residual_x = raw_dx - move_dx / gain
+    residual_y = raw_dy - move_dy / gain
+    return max(abs(residual_x), abs(residual_y)) <= config.DIRECT_CLICK_MAX_RESIDUAL
+
+
+@debug_timed
+def move_target_once(
+    target_center: tuple[int, int],
+    aim_center: tuple[int, int],
+    last_move_target_center: tuple[int, int] | None,
+    last_move_time: float,
+    same_frame_move_retries: int,
+) -> tuple[bool, tuple[int, int], float, int]:
+    """移动一次目标，并返回预测到位状态和下一轮移动状态。"""
+
+    raw_dx = target_center[0] - aim_center[0]
+    raw_dy = target_center[1] - aim_center[1]
+    dx, dy = scaled_mouse_delta(target_center, aim_center)
+    logger.debug(
+        "移动目标：target={} aim={} raw=({}, {}) move=({}, {})",
+        target_center,
+        aim_center,
+        raw_dx,
+        raw_dy,
+        dx,
+        dy,
+    )
+    can_direct_click = (
+        config.DIRECT_CLICK_AFTER_MOVE
+        and move_reaches_target(raw_dx, raw_dy, dx, dy)
+    )
+    move_mouse_relative(dx, dy)
+    same_target = (
+        last_move_target_center is not None
+        and math.hypot(
+            target_center[0] - last_move_target_center[0],
+            target_center[1] - last_move_target_center[1],
+        )
+        < max(
+            config.MIN_TARGET_SHIFT_AFTER_MOVE,
+            config.FAST_MOVE_REFRESH_PIXELS,
+        )
+    )
+    next_retries = same_frame_move_retries + 1 if same_target else 0
+    return can_direct_click, target_center, time.perf_counter(), next_retries
+
+
+@debug_timed
+def click_target(
+    target_center: tuple[int, int],
+    candidate_count: int,
+    click_count: int,
+    last_click_log_time: float,
+) -> tuple[float, int, float]:
+    """执行一次点击并更新点击统计，避免点击分支重复实现。"""
+
+    left_click()
+    clicked_at = time.perf_counter()
+    click_count += 1
+    if clicked_at - last_click_log_time >= CLICK_LOG_INTERVAL:
+        logger.info(
+            "点击目标：{}，候选数：{}，累计点击：{}",
+            target_center,
+            candidate_count,
+            click_count,
+        )
+        last_click_log_time = clicked_at
+    return clicked_at, click_count, last_click_log_time
+
+
+@debug_timed
+def visual_update_ready(
+    previous_center: tuple[int, int] | None,
+    selected: Target | None,
+    waited_frames: int,
+) -> bool:
+    """判断鼠标移动后的目标画面是否已经更新，避免对旧截图重复拉枪。"""
+
+    if previous_center is None or selected is None:
+        return True
+    shift = math.hypot(
+        selected.center[0] - previous_center[0],
+        selected.center[1] - previous_center[1],
+    )
+    return shift >= config.FAST_MOVE_REFRESH_PIXELS
+
+
+@debug_timed
+def move_target_is_fresh(
+    current_center: tuple[int, int],
+    previous_center: tuple[int, int] | None,
+    last_move_time: float = -math.inf,
+    move_retries: int = 0,
+) -> bool:
+    """判断目标是否可再次移动，限制同一画面的重复移动次数。"""
+
+    if previous_center is None:
+        return True
+    shift = math.hypot(
+        current_center[0] - previous_center[0],
+        current_center[1] - previous_center[1],
+    )
+    if shift >= max(
+        config.MIN_TARGET_SHIFT_AFTER_MOVE,
+        config.FAST_MOVE_REFRESH_PIXELS,
+    ):
+        return True
+    return (
+        move_retries < config.MAX_SAME_FRAME_MOVE_RETRIES
+        and time.perf_counter() - last_move_time
+        >= config.SAME_TARGET_MOVE_INTERVAL
+    )
 
 
 @debug_timed
@@ -427,47 +772,22 @@ def draw_debug(
 
 
 @debug_timed
-def open_debug_window(capture: Any, region: dict[str, int]) -> None:
-    """创建并定位调试窗口，避免多屏时窗口跑到不可见区域。"""
-
-    position = (region["left"] + 20, region["top"] + 20)
-    monitor_count = len(capture.monitors) - 1
-    debug_monitor_index = config.DEBUG_MONITOR_INDEX
-    if debug_monitor_index is None and monitor_count > 1:
-        debug_monitor_index = next(
-            (
-                index
-                for index in range(1, monitor_count + 1)
-                if index != config.MONITOR_INDEX
-            ),
-            None,
-        )
-    if debug_monitor_index is not None:
-        if not 1 <= debug_monitor_index <= monitor_count:
-            raise ValueError(
-                f"DEBUG_MONITOR_INDEX={debug_monitor_index} 无效，可用显示器索引为 1 到 {monitor_count}"
-            )
-        debug_monitor = capture.monitors[debug_monitor_index]
-        position = (
-            int(debug_monitor["left"]) + 20,
-            int(debug_monitor["top"]) + 20,
-        )
+def open_debug_window() -> None:
+    """Create the native OpenCV debug window."""
 
     cv2.namedWindow(
-        config.WINDOW_NAME,
+        WINDOW_NAME,
         cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO,
     )
     if config.DEBUG_SIZE is not None:
-        cv2.resizeWindow(config.WINDOW_NAME, *config.DEBUG_SIZE)
-    cv2.moveWindow(config.WINDOW_NAME, *position)
+        cv2.resizeWindow(WINDOW_NAME, *config.DEBUG_SIZE)
 
 
-@debug_timed
 def debug_window_closed() -> bool:
     """判断用户是否点击了调试窗口的关闭按钮。"""
 
     try:
-        return cv2.getWindowProperty(config.WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1
+        return cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1
     except cv2.error:
         return True
 
@@ -478,55 +798,66 @@ def run() -> int:
 
     setup_logging()
     armed = config.START_ARMED
-    can_click = True
-    last_clicked_center: tuple[int, int] | None = None
     locked_target_center: tuple[int, int] | None = None
-    last_click_time = 0.0
+    last_click_time = -math.inf
     previous_f8 = False
     previous_time = time.perf_counter()
     previous_timing_log = 0.0
     fps = 0.0
-
+    empty_target_since: float | None = None
+    armed_since = time.perf_counter() if armed else None
+    click_count = 0
+    last_click_log_time = -math.inf
+    can_click = True
+    last_clicked_center: tuple[int, int] | None = None
+    click_retry_count = 0
+    last_move_target_center: tuple[int, int] | None = None
+    last_move_time = -math.inf
+    same_frame_move_retries = 0
+    frame_source: _DxcamCapture | None = None
+    exit_code = 0
     try:
-        with mss.MSS() as capture:
-            region = resolve_region(capture)
-            aim_center = resolve_aim_center(capture, region)
-            logger.info("截图区域：{}", region)
-            logger.info(
-                "显示器索引：{}",
-                config.MONITOR_INDEX if config.ROI is None else "ROI",
-            )
-            logger.info("准星中心：{}", aim_center)
-            logger.info(
-                "检测缩放/FPS：{:.2f}/{}",
-                config.DETECT_SCALE,
-                config.MAX_DETECTION_FPS,
-            )
-            logger.info("检测方式：HSV 找色")
-            logger.info(
-                "自动点击：{} | F8 切换 | F9 停止",
-                "开启" if armed else "关闭",
-            )
+        region = resolve_region()
+        aim_center = resolve_aim_center(region)
+        frame_source = create_capture_source(region)
+        logger.info("截图区域：{}", region)
+        logger.info("dxcam 输出编号：{}", config.DXCAM_OUTPUT_INDEX)
+        logger.info("准星中心：{}", aim_center)
+        logger.info(
+            "检测缩放/FPS：{:.2f}/{}",
+            config.DETECT_SCALE,
+            config.MAX_DETECTION_FPS,
+        )
+        logger.info("检测方式：HSV 找色")
+        logger.info(
+            "自动点击：{} | F8 切换 | F9 停止",
+            "开启" if armed else "关闭",
+        )
 
-            if config.SHOW_DEBUG:
-                open_debug_window(capture, region)
+        if config.SHOW_DEBUG:
+            open_debug_window()
 
-            while True:
+        while True:
                 loop_start = time.perf_counter()
+                if reload_config():
+                    logger.info("已重新加载 config.yaml；ROI 和调试窗口等启动参数需重启生效。")
                 if (
-                    key_down(config.F9_VK)
-                    or key_down(config.Q_VK)
-                    or key_down(config.ESC_VK)
+                    key_down(F9_VK)
+                    or key_down(Q_VK)
+                    or key_down(ESC_VK)
                 ):
                     break
 
-                f8_now = key_down(config.F8_VK)
+                f8_now = key_down(F8_VK)
                 if f8_now and not previous_f8:
                     armed = not armed
+                    armed_since = time.perf_counter() if armed else None
                     logger.info("自动点击：{}", "开启" if armed else "关闭")
                 previous_f8 = f8_now
 
-                frame = capture_frame(capture, region)
+                if frame_source is None:
+                    raise RuntimeError("dxcam 截图源未初始化")
+                frame = capture_frame(frame_source)
                 targets = find_targets(frame)
                 selected = choose_locked_target(
                     targets,
@@ -538,40 +869,140 @@ def run() -> int:
                 else:
                     locked_target_center = selected.center
 
+                # 点击后只锁住上一个目标；目标消失或明显换位后立即解锁。
+                # 这里不等待画面变化，避免牺牲连续目标之间的点击速度。
                 if not targets:
                     can_click = True
                     last_clicked_center = None
-                elif not can_click and last_clicked_center is not None:
-                    moved_to_another_target = min(
-                        (
-                            (target.center[0] - last_clicked_center[0]) ** 2
-                            + (target.center[1] - last_clicked_center[1]) ** 2
-                        )
-                        for target in targets
-                        ) > config.REARM_DISTANCE**2
+                    click_retry_count = 0
+                    last_move_target_center = None
+                    same_frame_move_retries = 0
+                elif (
+                    not can_click
+                    and last_clicked_center is not None
+                    and selected is not None
+                ):
+                    # 只比较当前锁定目标，避免画面中的旧球阻塞新球。
+                    moved_to_another_target = math.hypot(
+                        selected.center[0] - last_clicked_center[0],
+                        selected.center[1] - last_clicked_center[1],
+                    ) > config.REARM_DISTANCE
                     cooldown_finished = (
-                        time.perf_counter() - last_click_time > config.CLICK_DELAY
+                        time.perf_counter() - last_click_time
+                        >= config.CLICK_DELAY
                     )
                     if moved_to_another_target and cooldown_finished:
                         can_click = True
                         last_clicked_center = None
+                        click_retry_count = 0
 
-                if armed and can_click and selected is not None:
+                now = time.perf_counter()
+                if targets:
+                    empty_target_since = None
+                elif empty_target_since is None:
+                    empty_target_since = now
+                elif (
+                    armed
+                    and now - empty_target_since >= config.EMPTY_TARGET_STOP_SECONDS
+                ):
+                    logger.info("连续无目标超过 {:.1f} 秒，退出检测。", config.EMPTY_TARGET_STOP_SECONDS)
+                    break
+
+                if (
+                    armed
+                    and armed_since is not None
+                    and now - armed_since >= config.AUTO_STOP_SECONDS
+                ):
+                    logger.info("自动运行达到 {:.1f} 秒，退出检测。", config.AUTO_STOP_SECONDS)
+                    break
+
+                if (
+                    armed
+                    and selected is not None
+                ):
                     dx_raw = selected.center[0] - aim_center[0]
                     dy_raw = selected.center[1] - aim_center[1]
-                    if max(abs(dx_raw), abs(dy_raw)) > config.DEADZONE:
+                    distance = max(abs(dx_raw), abs(dy_raw))
+                    can_retry_click = (
+                        not can_click
+                        and last_clicked_center is not None
+                        and click_retry_count < config.MAX_CLICK_RETRIES
+                    )
+                    if (
+                        can_click
+                        and distance > config.DEADZONE
+                        and move_target_is_fresh(
+                            selected.center,
+                            last_move_target_center,
+                            last_move_time,
+                            same_frame_move_retries,
+                        )
+                    ):
                         dx, dy = scaled_mouse_delta(selected.center, aim_center)
+                        logger.debug(
+                            "移动目标：target={} aim={} raw=({}, {}) move=({}, {})",
+                            selected.center,
+                            aim_center,
+                            dx_raw,
+                            dy_raw,
+                            dx,
+                            dy,
+                        )
+                        can_direct_click = (
+                            config.DIRECT_CLICK_AFTER_MOVE
+                            and move_reaches_target(dx_raw, dy_raw, dx, dy)
+                        )
                         move_mouse_relative(dx, dy)
-                    else:
-                        left_click()
-                        can_click = False
-                        last_clicked_center = selected.center
-                        last_click_time = time.perf_counter()
-                        logger.info(
-                            "点击目标：{}，当前候选数：{}",
+                        same_target = (
+                            last_move_target_center is not None
+                            and math.hypot(
+                                selected.center[0] - last_move_target_center[0],
+                                selected.center[1] - last_move_target_center[1],
+                            )
+                            < max(
+                                config.MIN_TARGET_SHIFT_AFTER_MOVE,
+                                config.FAST_MOVE_REFRESH_PIXELS,
+                            )
+                        )
+                        same_frame_move_retries = (
+                            same_frame_move_retries + 1 if same_target else 0
+                        )
+                        last_move_target_center = selected.center
+                        last_move_time = time.perf_counter()
+                        if can_direct_click:
+                            (
+                                last_click_time,
+                                click_count,
+                                last_click_log_time,
+                            ) = click_target(
+                                selected.center,
+                                len(targets),
+                                click_count,
+                                last_click_log_time,
+                            )
+                            can_click = False
+                            last_clicked_center = selected.center
+                            click_retry_count = 0
+                            time.sleep(config.CLICK_DELAY)
+                    elif distance <= config.DEADZONE and (
+                        can_click or can_retry_click
+                    ):
+                        (
+                            last_click_time,
+                            click_count,
+                            last_click_log_time,
+                        ) = click_target(
                             selected.center,
                             len(targets),
+                            click_count,
+                            last_click_log_time,
                         )
+                        if can_click:
+                            can_click = False
+                            last_clicked_center = selected.center
+                            click_retry_count = 0
+                        else:
+                            click_retry_count += 1
                         time.sleep(config.CLICK_DELAY)
 
                 now = time.perf_counter()
@@ -581,10 +1012,8 @@ def run() -> int:
                 fps = instant_fps if fps == 0 else fps * 0.9 + instant_fps * 0.1
 
                 if config.SHOW_DEBUG:
-                    cv2.imshow(
-                        config.WINDOW_NAME,
-                        draw_debug(frame, targets, selected, armed, fps, region),
-                    )
+                    debug_view = draw_debug(frame, targets, selected, armed, fps, region)
+                    cv2.imshow(WINDOW_NAME, debug_view)
                     key = cv2.waitKey(1) & 0xFF
                     if key in (ord("q"), 27):
                         break
@@ -594,23 +1023,28 @@ def run() -> int:
                     time.sleep(0.001)
 
                 timing_now = time.perf_counter()
-                if timing_now - previous_timing_log >= config.LOG_DEBUG_INTERVAL:
+                if timing_now - previous_timing_log >= LOG_DEBUG_INTERVAL:
                     log_debug_timings((timing_now - loop_start) * 1000)
                     previous_timing_log = timing_now
 
-                frame_budget = 1.0 / config.MAX_DETECTION_FPS
+                frame_budget = (
+                    1.0 / config.MAX_DETECTION_FPS
+                    if config.MAX_DETECTION_FPS > 0
+                    else 0.0
+                )
                 remaining = frame_budget - (time.perf_counter() - loop_start)
                 if remaining > 0:
                     time.sleep(remaining)
     except KeyboardInterrupt:
         logger.info("已停止。")
     except Exception:
+        exit_code = 1
         logger.exception("程序错误")
-        return 1
     finally:
+        close_capture_source(frame_source)
         cv2.destroyAllWindows()
 
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
